@@ -3,8 +3,9 @@
 The rules, each from what Pocket ID actually sends (see README.md):
 
 - A login is found by its Pocket ID link (SocialAccount uid = externalId).
-  An unlinked login with the same username is adopted once, but only an
-  ordinary one: active, not ``is_staff`` or ``is_superuser``, and holding the
+  An unlinked login with the same username is adopted once, unless the app
+  turned adoption off (``adopt_by_username=False``), and only an ordinary
+  one: active, not ``is_staff`` or ``is_superuser``, and holding the
   role field's default. Anything else is refused (409) until an admin links
   it by hand, so a leaver's or an Admin's login is never handed to whoever
   Pocket ID next names the same. Otherwise a login is created, with no
@@ -170,11 +171,13 @@ def _default_role(field_name: str):
 
 def _adoption_refusal(candidate) -> str | None:
     """Why this unlinked login may not be taken over by username, if it may not."""
+    cfg = config() or {}
+    if not cfg.get("adopt_by_username", True):
+        return "exists and this app does not adopt logins"
     if not candidate.is_active:
         return "is deactivated"
     if candidate.is_superuser or candidate.is_staff:
         return "is a staff or superuser login"
-    cfg = config() or {}
     role_field = cfg.get("role_field")
     if role_field and getattr(candidate, role_field) != _default_role(role_field):
         return f"has the {getattr(candidate, role_field)!r} role"

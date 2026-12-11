@@ -178,6 +178,10 @@ account) may need updating.
   deactivated login or an Admin, is refused until an admin links it by hand,
   so it is never handed to someone who happens to get the same username. An
   adopted login keeps its password until you clear passwords.
+  An app whose ordinary logins are not all staff (customers sign in too)
+  should pass `adopt_by_username=False` to `scim_config`: an unlinked login
+  with the same username is then never taken over, and Pocket ID's user is
+  refused until an admin links the login by hand or the usernames differ.
 - **Pocket ID decides** username, first and last name, email and active, and
   a value that does not fit the app's field is refused rather than cut short.
   It never changes `is_superuser` or `is_staff`. A login linked by hand
