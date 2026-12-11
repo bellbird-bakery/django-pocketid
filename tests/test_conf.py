@@ -161,8 +161,9 @@ def test_scim_role_groups_need_an_app_that_takes_roles_from_them():
         scim_config(env)
 
 
-def test_scim_without_role_groups_leaves_roles_alone():
+def test_scim_without_role_groups_keeps_the_role_field_for_adoption_checks():
     from pocketid.conf import scim_config
 
     env = {"POCKETID_SCIM_TOKEN": SCIM_TOKEN, "POCKETID_SCIM_HOSTS": "app-web"}
-    assert scim_config(env, role_field="role")["role_field"] is None
+    cfg = scim_config(env, role_field="role")
+    assert (cfg["role_field"], cfg["role_groups"]) == ("role", [])

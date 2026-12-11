@@ -95,7 +95,8 @@ def scim_config(env: Mapping[str, str], *, role_field: str | None = None) -> dic
     - ``POCKETID_SCIM_ROLE_GROUPS``: ``<group id>=<role>,...`` in order of
       precedence: a login takes the role of the first listed group it is in.
       Only for a project that passes ``role_field`` (the user model's role
-      field). Without it, roles stay with the app's own admin.
+      field). A login in no mapped group gets the field's default. Without a
+      mapping, roles stay with the app's own admin.
     """
     token = env.get("POCKETID_SCIM_TOKEN", "").strip()
     hosts = _csv(env, "POCKETID_SCIM_HOSTS")
@@ -129,7 +130,9 @@ def scim_config(env: Mapping[str, str], *, role_field: str | None = None) -> dic
     return {
         "token": token,
         "hosts": hosts,
-        "role_field": role_field if role_groups else None,
+        # Kept without a mapping too: adoption by username refuses a login
+        # whose role is not the field's default.
+        "role_field": role_field,
         "role_groups": role_groups,
     }
 

@@ -113,29 +113,35 @@ at once, with no password), disabling them in Pocket ID deactivates the login,
 and moving them between groups changes their role.
 
 Pocket ID calls the app directly over an internal network (a Docker network
-or a tailnet), never the public site. The endpoint answers only on the
-hostnames in `POCKETID_SCIM_HOSTS`, refuses anything that came through a
-reverse proxy (`X-Forwarded-For`), and needs the bearer token.
+or a tailnet), never the public site. The bearer token is the gate; the
+endpoint also answers only on the hostnames in `POCKETID_SCIM_HOSTS` and
+refuses requests carrying `X-Forwarded-For` (which Traefik, Cloudflare and
+most proxies add), so the public site never serves it. A system check
+refuses SCIM hosts missing from `ALLOWED_HOSTS`.
 
 ### settings.py
 
 ```python
-POCKETID_SCIM = pocketid.scim_config(os.environ, role_field="role")  # or no role_field
+POCKETID_SCIM = pocketid.scim_config(os.environ, role_field="role")  # your role field, if any
 if POCKETID_SCIM:
     ALLOWED_HOSTS += POCKETID_SCIM["hosts"]
-    SECURE_REDIRECT_EXEMPT = [r"^scim/"]  # Pocket ID calls over plain http internally
+    # Pocket ID calls over plain http internally; match where you mount the routes.
+    SECURE_REDIRECT_EXEMPT = [*globals().get("SECURE_REDIRECT_EXEMPT", []), r"^scim/"]
 ```
 
 | Variable | |
 |---|---|
 | `POCKETID_SCIM_TOKEN` | The token set on the client's SCIM tab, 32+ characters. Blank: SCIM is off and its routes 404. |
 | `POCKETID_SCIM_HOSTS` | The internal hostnames Pocket ID calls the app on, e.g. its Docker network alias. |
-| `POCKETID_SCIM_ROLE_GROUPS` | `<group id>=<role>,...`, first match wins (list the senior role first). Only with `role_field`. |
+| `POCKETID_SCIM_ROLE_GROUPS` | `<group id>=<role>,...`, first match wins (list the senior role first). A login in no listed group gets the role field's default. Only with `role_field`. |
 
 Groups are mapped by Pocket ID's group **id** (in the group's URL in Pocket
 ID's admin), never by name, so renaming a group changes nobody's role.
 Without `POCKETID_SCIM_ROLE_GROUPS` roles stay with the app's own admin and
-SCIM only creates, links, updates and deactivates logins.
+SCIM only creates, links, updates and deactivates logins. After changing the
+mapping, run `manage.py pocketid_scim_apply_roles`: Pocket ID only resends
+what changed on its side, so existing members would otherwise keep their old
+role until their groups next change.
 
 ### urls.py
 
@@ -165,18 +171,26 @@ account) may need updating.
 
 ### What it does
 
-- **A login is found** by its Pocket ID link, else an unlinked login with the
-  same username is adopted once (logged), else one is created with no usable
-  password. A **superuser or staff login is never taken over by username**:
-  link it by hand first.
-- **Pocket ID decides** username, first and last name, email and active. It
-  never changes `is_superuser` or `is_staff`.
+- **A login is found** by its Pocket ID link, else one is created with no
+  usable password. An unlinked login with the same username is adopted
+  (logged) only if it is **ordinary**: active, not staff or superuser, and
+  holding the role field's default. Anything else, such as a leaver's
+  deactivated login or an Admin, is refused until an admin links it by hand,
+  so it is never handed to someone who happens to get the same username. An
+  adopted login keeps its password until you clear passwords.
+- **Pocket ID decides** username, first and last name, email and active, and
+  a value that does not fit the app's field is refused rather than cut short.
+  It never changes `is_superuser` or `is_staff`. A login linked by hand
+  before SCIM, a superuser's included, takes its Pocket ID username on the
+  first sync and is deactivated if removed from the client's groups: keep a
+  break-glass way in that does not depend on Pocket ID.
 - **Nothing is deleted.** Disabled or removed in Pocket ID, the login is
   deactivated and its sessions end on their next request; the link is kept,
   so the same person added back gets the same login.
-- **Roles** are worked out from all of a login's groups after each change. A
-  login in no mapped group keeps its role: Pocket ID may update the old group
-  before the new one during a move.
+- **Roles** are worked out from all of a login's groups after each change:
+  the first mapped group's role, or the field's default in none. During a
+  move Pocket ID may update the old group first, so someone can hold the
+  default role for a moment, which errs toward less access.
 - **The user admin** locks what Pocket ID decides on a provisioned login (its
   link, username, names, email, Active, and the role when it comes from
   groups): change them in Pocket ID, which would otherwise put them back on
@@ -184,6 +198,8 @@ account) may need updating.
 - Only what Pocket ID uses is implemented: list (no filters), get, create,
   replace and delete for `/Users` and `/Groups`. No PATCH, bulk or schema
   discovery.
+- A user model with further required or unique fields (a unique email, say)
+  may refuse a login Pocket ID sends; that user's sync fails and is logged.
 
 ## The Pocket ID client
 

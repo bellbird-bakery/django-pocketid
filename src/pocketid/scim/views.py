@@ -4,17 +4,20 @@ Only what Pocket ID uses: list (startIndex, count, no filter), get, create,
 replace and delete. No PATCH, no filters, no bulk, no schema discovery.
 
 Every request must arrive on one of ``POCKETID_SCIM["hosts"]`` (Pocket ID's
-internal route to the app, not the public site) with no ``X-Forwarded-For``
-(which a reverse proxy adds), and carry the bearer token. Anything else gets
-the same 404 as a project without SCIM; a wrong token on the right host gets
-a 401.
+internal route to the app, not the public site), carry no ``X-Forwarded-For``
+(which Traefik, Cloudflare and most proxies add; a defence in depth, not the
+gate), and carry the bearer token, which is the gate. A request on another
+allowed host or through a proxy gets the same 404 as a project without SCIM;
+a wrong token on the right host gets a 401.
 """
 
 import hmac
 import json
 from functools import wraps
 
+from django.contrib.auth.decorators import login_not_required
 from django.http import Http404, HttpResponse
+from django.http.request import split_domain_port
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 
@@ -49,8 +52,9 @@ def _error(status, detail, scim_type=None, **headers):
 
 
 def _on_internal_host(request, cfg) -> bool:
-    host = request.get_host().rsplit(":", 1)[0].lower()
-    return host in {h.lower() for h in cfg["hosts"]} and "HTTP_X_FORWARDED_FOR" not in request.META
+    domain, _port = split_domain_port(request.get_host())
+    hosts = {split_domain_port(h)[0] or h.lower() for h in cfg["hosts"]}
+    return domain in hosts and "HTTP_X_FORWARDED_FOR" not in request.META
 
 
 def _token_ok(request, cfg) -> bool:
@@ -62,6 +66,7 @@ def _token_ok(request, cfg) -> bool:
 
 def scim_view(methods):
     def decorator(view):
+        @login_not_required  # token-gated, for projects using LoginRequiredMiddleware
         @csrf_exempt
         @wraps(view)
         def wrapper(request, *args, **kwargs):
@@ -164,15 +169,15 @@ def _page(request, queryset, to_resource):
 
 
 def _get_scim_user(pk):
-    if not str(pk).isdigit():
+    if (user_id := service.parse_id(pk)) is None:
         raise Http404
-    return get_object_or_404(ScimUser.objects.select_related("user"), user_id=int(pk))
+    return get_object_or_404(ScimUser.objects.select_related("user"), user_id=user_id)
 
 
 def _get_group(pk):
-    if not str(pk).isdigit():
+    if (group_id := service.parse_id(pk)) is None:
         raise Http404
-    return get_object_or_404(ScimGroup, pk=int(pk))
+    return get_object_or_404(ScimGroup, pk=group_id)
 
 
 def _not_found(kind):

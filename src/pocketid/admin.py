@@ -44,9 +44,9 @@ class PocketIDLinkForm(forms.ModelForm):
                 "email",
                 "is_active",
             ]
-            role_field = (getattr(settings, "POCKETID_SCIM", None) or {}).get("role_field")
-            if role_field:
-                managed.append(role_field)
+            cfg = getattr(settings, "POCKETID_SCIM", None) or {}
+            if cfg.get("role_field") and cfg.get("role_groups"):
+                managed.append(cfg["role_field"])
             for name in managed:
                 if name in self.fields:
                     self.fields[name].disabled = True

@@ -249,8 +249,9 @@ def test_moving_between_groups_changes_the_role(pocket, django_user_model):
     assert _login(django_user_model).role == "staff"
 
 
-def test_a_moment_in_no_group_keeps_the_role_and_the_login(pocket, django_user_model):
-    """Pocket ID may empty the old group before filling the new one."""
+def test_a_move_that_empties_the_old_group_first_ends_on_the_new_role(pocket, django_user_model):
+    """Pocket ID may empty the old group first: the login keeps working, at
+    the default role for that moment."""
     uid = pocket.create_user()
     staff = pocket.create_group(STAFF_GROUP, "Staff", [uid])
     admin = pocket.create_group(ADMIN_GROUP, "Admin", [])
@@ -483,8 +484,8 @@ def test_disable_passwords_counts_provisioned_logins_as_linked(pocket, user, adm
 # --- The settings check ------------------------------------------------------------
 
 
-def test_the_check_refuses_an_unknown_role(settings):
-    from pocketid.checks import check_scim_roles
+def test_the_check_refuses_bad_role_settings(settings):
+    from pocketid.checks import check_scim_settings
 
     settings.POCKETID_SCIM = {
         "token": TOKEN,
@@ -492,6 +493,154 @@ def test_the_check_refuses_an_unknown_role(settings):
         "role_field": "role",
         "role_groups": [(ADMIN_GROUP, "superhero")],
     }
-    assert [e.id for e in check_scim_roles(None)] == ["pocketid.E002"]
+    assert [e.id for e in check_scim_settings(None)] == ["pocketid.E002"]
     settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_field": "nope"}
-    assert [e.id for e in check_scim_roles(None)] == ["pocketid.E001"]
+    assert [e.id for e in check_scim_settings(None)] == ["pocketid.E001"]
+
+
+def test_the_check_needs_the_scim_hosts_allowed(settings, scim):
+    from pocketid.checks import check_scim_settings
+
+    assert check_scim_settings(None) == []
+    settings.ALLOWED_HOSTS = ["testserver"]
+    assert [e.id for e in check_scim_settings(None)] == ["pocketid.E003"]
+
+
+# --- From review: adoption, demotion, reconciliation, input -------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"is_active": False},
+        {"role": "admin"},
+        {"is_superuser": True},
+        {"is_staff": True},
+    ],
+    ids=["deactivated", "app-admin", "superuser", "staff"],
+)
+def test_only_an_ordinary_active_login_is_adopted_by_username(pocket, user, change):
+    """A leaver's or an Admin's login is never handed to a new person who
+    happens to get the same username in Pocket ID."""
+    for name, value in change.items():
+        setattr(user, name, value)
+    user.save()
+    response = pocket.post("Users", user_body(userName="staff"))
+    assert response.status_code == 409
+    assert "link it" in response.json()["detail"]
+    user.refresh_from_db()
+    assert links.linked_uid(user) == ""
+    for name, value in change.items():
+        assert getattr(user, name) == value
+
+
+def test_an_adopted_login_keeps_its_password_until_the_cutover(pocket, user):
+    pocket.create_user(userName="staff")
+    user.refresh_from_db()
+    assert user.has_usable_password()
+
+
+def test_leaving_every_mapped_group_falls_back_to_the_default_role(
+    pocket, settings, django_user_model
+):
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_groups": [(ADMIN_GROUP, "admin")]}
+    uid = pocket.create_user()
+    admin = pocket.create_group(ADMIN_GROUP, "Admin", [uid])
+    assert _login(django_user_model).role == "admin"
+    pocket.put(f"Groups/{admin}", group_body(ADMIN_GROUP, "Admin", []))
+    assert _login(django_user_model).role == "staff"
+
+
+def test_moving_to_an_unmapped_group_falls_back_to_the_default_role(pocket, django_user_model):
+    uid = pocket.create_user()
+    admin = pocket.create_group(ADMIN_GROUP, "Admin", [uid])
+    pocket.create_group("unmapped", "Other", [uid])
+    pocket.put(f"Groups/{admin}", group_body(ADMIN_GROUP, "Admin", []))
+    assert _login(django_user_model).role == "staff"
+
+
+def test_apply_roles_command_catches_up_after_a_mapping_change(pocket, settings, django_user_model):
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_groups": [(STAFF_GROUP, "staff")]}
+    uid = pocket.create_user()
+    pocket.create_group(ADMIN_GROUP, "Admin", [uid])
+    assert _login(django_user_model).role == "staff"
+
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_groups": [(ADMIN_GROUP, "admin")]}
+    call_command("pocketid_scim_apply_roles")
+    assert _login(django_user_model).role == "admin"
+
+
+def test_a_user_update_also_recomputes_the_role(pocket, settings, django_user_model):
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_groups": []}
+    uid = pocket.create_user()
+    pocket.create_group(ADMIN_GROUP, "Admin", [uid])
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_groups": [(ADMIN_GROUP, "admin")]}
+    pocket.put(f"Users/{uid}", user_body(displayName="Changed"))
+    assert _login(django_user_model).role == "admin"
+
+
+def test_someone_added_back_gets_the_role_of_their_new_groups(pocket, django_user_model):
+    uid = pocket.create_user()
+    pocket.create_group(ADMIN_GROUP, "Admin", [uid])
+    pocket.delete(f"Users/{uid}")
+    assert pocket.create_user() == uid
+    assert _login(django_user_model).role == "staff"
+
+
+@pytest.mark.parametrize("bad", ["²", "١", "-1", "1.0", " 1"])
+def test_odd_ids_are_not_found_rather_than_errors(pocket, bad):
+    assert pocket.get(f"Users/{bad}").status_code == 404
+    assert pocket.get(f"Groups/{bad}").status_code == 404
+
+
+def test_odd_member_ids_are_skipped(pocket):
+    uid = pocket.create_user()
+    response = pocket.post("Groups", group_body(ADMIN_GROUP, "Admin", [uid, "²", "١"]))
+    assert response.status_code == 201
+    assert response.json()["members"] == [{"value": uid}]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"name": {"givenName": 5}},
+        {"emails": [{"value": 5, "primary": True}]},
+        {"emails": ["x@example.com"]},
+        {"userName": 7},
+        {"active": "yes"},
+        {"externalId": ""},
+    ],
+)
+def test_malformed_users_are_refused_not_errors(pocket, overrides):
+    assert pocket.post("Users", user_body(**overrides)).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"emails": [{"value": "a" * 250 + "@example.com", "primary": True}]},
+        {"name": {"givenName": "x" * 151}},
+        {"displayName": "x" * 256},
+        {"externalId": "x" * 256},
+    ],
+)
+def test_values_too_long_are_refused_not_cut_short(pocket, overrides):
+    """A shortened value would differ from Pocket ID's on every sync."""
+    response = pocket.post("Users", user_body(**overrides))
+    assert response.status_code == 400
+    assert "longer than" in response.json()["detail"]
+
+
+def test_a_group_name_too_long_is_refused(pocket):
+    assert pocket.post("Groups", group_body(ADMIN_GROUP, "x" * 256, [])).status_code == 400
+
+
+def test_a_port_on_the_host_still_matches(pocket):
+    assert pocket.get("Users", host=f"{HOST}:8000").status_code == 200
+
+
+def test_routes_are_exempt_from_login_required_middleware():
+    from pocketid.scim import views
+
+    for view in (views.users, views.user, views.groups, views.group):
+        assert view.login_required is False

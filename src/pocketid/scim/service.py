@@ -3,28 +3,40 @@
 The rules, each from what Pocket ID actually sends (see README.md):
 
 - A login is found by its Pocket ID link (SocialAccount uid = externalId).
-  An unlinked login with the same username is adopted once, unless it is a
-  superuser or staff (``is_staff``) login, which is never taken over by name.
-  Otherwise a login is created, with no usable password.
-- Pocket ID decides username, names, email and ``active``. It never touches
-  ``is_superuser`` or ``is_staff``.
+  An unlinked login with the same username is adopted once, but only an
+  ordinary one: active, not ``is_staff`` or ``is_superuser``, and holding the
+  role field's default. Anything else is refused (409) until an admin links
+  it by hand, so a leaver's or an Admin's login is never handed to whoever
+  Pocket ID next names the same. Otherwise a login is created, with no
+  usable password.
+- Pocket ID decides username, names, email and ``active``, and values that
+  do not fit are refused rather than cut short (a shortened value would
+  differ from Pocket ID's on every sync and be sent again forever). It never
+  touches ``is_superuser`` or ``is_staff``.
 - ``active: false`` and a DELETE deactivate the login; nothing deletes one.
   A DELETE also drops the SCIM record and group memberships but keeps the
   SocialAccount, so the same person added back gets the same login.
-- Each group PUT carries the group's whole member list. A login's role is
-  worked out from every group it is in after each change, and is left as it
-  is when it is in no mapped group: during a move Pocket ID may update the
-  old group before the new one.
+- Each group PUT carries the group's whole member list. When roles come
+  from groups, a login's role is worked out from every group it is in after
+  each change: the first mapped group's role, or the role field's default
+  when it is in none. During a move Pocket ID may empty the old group before
+  filling the new one, so someone can hold the default role for a moment;
+  that errs toward less access. ``manage.py pocketid_scim_apply_roles``
+  recomputes everyone, after the mapping changes.
 - A member the app does not know is skipped and logged rather than failing
   the group, which would leave every role in it stale until fixed.
+- Group changes lock the member logins they touch, in pk order, so two
+  overlapping syncs cannot each work out a role from the other's half-done
+  memberships.
 """
 
 import logging
+import re
 
 from allauth.socialaccount.models import SocialAccount
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import transaction
 
 from .. import links
@@ -32,6 +44,8 @@ from ..conf import PROVIDER_ID
 from ..models import ScimGroup, ScimUser
 
 logger = logging.getLogger("pocketid.scim")
+
+ID_PATTERN = re.compile(r"[0-9]{1,18}")
 
 
 class ScimError(Exception):
@@ -48,42 +62,88 @@ def config() -> dict | None:
     return getattr(settings, "POCKETID_SCIM", None)
 
 
+def manages_roles() -> bool:
+    cfg = config()
+    return bool(cfg and cfg.get("role_field") and cfg.get("role_groups"))
+
+
+def parse_id(value) -> int | None:
+    """An app id as Pocket ID sends it back: ASCII digits only."""
+    if isinstance(value, str) and ID_PATTERN.fullmatch(value):
+        return int(value)
+    return None
+
+
 # --- Reading what Pocket ID sent ---------------------------------------------
 
 
-def _str(body: dict, key: str, *, required: bool = False) -> str:
-    value = body.get(key)
+def _text(value, key: str, *, max_length: int | None, required: bool = False) -> str:
     if value is None:
         if required:
             raise ScimError(400, f"{key} is required.", "invalidValue")
         return ""
     if not isinstance(value, str):
         raise ScimError(400, f"{key} must be a string.", "invalidValue")
-    return value.strip()
+    value = value.strip()
+    if required and not value:
+        raise ScimError(400, f"{key} is required.", "invalidValue")
+    if max_length is not None and len(value) > max_length:
+        raise ScimError(400, f"{key} is longer than {max_length} characters.", "invalidValue")
+    return value
+
+
+def _max_length(model, name: str) -> int | None:
+    try:
+        return model._meta.get_field(name).max_length
+    except FieldDoesNotExist:
+        return None
+
+
+def _has_field(model, name: str) -> bool:
+    try:
+        model._meta.get_field(name)
+    except FieldDoesNotExist:
+        return False
+    return True
 
 
 def _user_fields(body: dict) -> dict:
+    User = get_user_model()
     name = body.get("name") or {}
     if not isinstance(name, dict):
         raise ScimError(400, "name must be an object.", "invalidValue")
     emails = body.get("emails") or []
-    if not isinstance(emails, list):
-        raise ScimError(400, "emails must be a list.", "invalidValue")
-    email = next(
-        (e.get("value", "") for e in emails if isinstance(e, dict) and e.get("primary")), ""
-    )
-    if not email and emails and isinstance(emails[0], dict):
-        email = emails[0].get("value", "")
+    if not isinstance(emails, list) or not all(isinstance(e, dict) for e in emails):
+        raise ScimError(400, "emails must be a list of objects.", "invalidValue")
+    chosen = next((e for e in emails if e.get("primary")), emails[0] if emails else {})
     active = body.get("active", True)
     if not isinstance(active, bool):
         raise ScimError(400, "active must be true or false.", "invalidValue")
     return {
-        "external_id": _str(body, "externalId", required=True),
-        "username": _str(body, "userName", required=True),
-        "first_name": (name.get("givenName") or "").strip(),
-        "last_name": (name.get("familyName") or "").strip(),
-        "display_name": _str(body, "displayName"),
-        "email": (email or "").strip(),
+        "external_id": _text(
+            body.get("externalId"),
+            "externalId",
+            max_length=_max_length(ScimUser, "external_id"),
+            required=True,
+        ),
+        "username": _text(
+            body.get("userName"),
+            "userName",
+            max_length=_max_length(User, User.USERNAME_FIELD),
+            required=True,
+        ),
+        "first_name": _text(
+            name.get("givenName"), "name.givenName", max_length=_max_length(User, "first_name")
+        ),
+        "last_name": _text(
+            name.get("familyName"), "name.familyName", max_length=_max_length(User, "last_name")
+        ),
+        "display_name": _text(
+            body.get("displayName"),
+            "displayName",
+            max_length=_max_length(ScimUser, "display_name"),
+        ),
+        "email": _text(chosen.get("value"), "emails.value", max_length=_max_length(User, "email")),
         "active": active,
     }
 
@@ -101,6 +161,24 @@ def _check_username(username: str):
 
 
 # --- Logins --------------------------------------------------------------------
+
+
+def _default_role(field_name: str):
+    field = get_user_model()._meta.get_field(field_name)
+    return field.get_default() if field.has_default() else None
+
+
+def _adoption_refusal(candidate) -> str | None:
+    """Why this unlinked login may not be taken over by username, if it may not."""
+    if not candidate.is_active:
+        return "is deactivated"
+    if candidate.is_superuser or candidate.is_staff:
+        return "is a staff or superuser login"
+    cfg = config() or {}
+    role_field = cfg.get("role_field")
+    if role_field and getattr(candidate, role_field) != _default_role(role_field):
+        return f"has the {getattr(candidate, role_field)!r} role"
+    return None
 
 
 def _find_login(external_id: str, username: str):
@@ -124,11 +202,12 @@ def _find_login(external_id: str, username: str):
             f"A login named {username!r} is linked to another Pocket ID user.",
             "uniqueness",
         )
-    if candidate.is_superuser or candidate.is_staff:
+    reason = _adoption_refusal(candidate)
+    if reason:
         raise ScimError(
             409,
-            f"The login {username!r} is a staff or superuser login and is never taken over "
-            "by username: link it to this Pocket ID user in the user admin first.",
+            f"The login {username!r} {reason}, so it is never taken over by username: "
+            "link it to this Pocket ID user in the user admin if it is theirs.",
             "uniqueness",
         )
     return candidate, "adopted"
@@ -147,16 +226,8 @@ def _apply_fields(user, fields: dict):
     setattr(user, User.USERNAME_FIELD, fields["username"])
     for name in ("first_name", "last_name", "email"):
         if _has_field(User, name):
-            setattr(user, name, fields[name][: User._meta.get_field(name).max_length])
+            setattr(user, name, fields[name])
     user.is_active = fields["active"]
-
-
-def _has_field(model, name: str) -> bool:
-    try:
-        model._meta.get_field(name)
-    except Exception:
-        return False
-    return True
 
 
 @transaction.atomic
@@ -202,6 +273,7 @@ def update_user(scim_user: ScimUser, body: dict) -> ScimUser:
             "reactivated" if user.is_active else "deactivated",
             user.get_username(),
         )
+    apply_role(user)
     return scim_user
 
 
@@ -224,46 +296,71 @@ def _member_ids(body: dict, group_name: str) -> list[int]:
         raise ScimError(400, "members must be a list.", "invalidValue")
     wanted = []
     for member in members:
-        value = member.get("value") if isinstance(member, dict) else None
-        if isinstance(value, str) and value.isdigit():
-            wanted.append(int(value))
+        pk = parse_id(member.get("value") if isinstance(member, dict) else None)
+        if pk is None:
+            logger.warning("SCIM group %s: skipped a member with an unusable id", group_name)
         else:
-            logger.warning("SCIM group %s: skipped a member with id %r", group_name, value)
+            wanted.append(pk)
     known = set(ScimUser.objects.filter(user_id__in=wanted).values_list("user_id", flat=True))
     for missing in sorted(set(wanted) - known):
         logger.warning("SCIM group %s: skipped unknown member %s", group_name, missing)
-    return [pk for pk in wanted if pk in known]
+    return [pk for pk in dict.fromkeys(wanted) if pk in known]
 
 
 def _group_fields(body: dict) -> dict:
     return {
-        "external_id": _str(body, "externalId", required=True),
-        "display_name": _str(body, "displayName", required=True),
+        "external_id": _text(
+            body.get("externalId"),
+            "externalId",
+            max_length=_max_length(ScimGroup, "external_id"),
+            required=True,
+        ),
+        "display_name": _text(
+            body.get("displayName"),
+            "displayName",
+            max_length=_max_length(ScimGroup, "display_name"),
+            required=True,
+        ),
     }
 
 
-def _apply_roles(user_ids) -> None:
-    User = get_user_model()
-    for user in User.objects.filter(pk__in=set(user_ids)):
-        apply_role(user)
+def _lock_users(user_ids) -> list:
+    """Lock these logins, in pk order, for the rest of the transaction."""
+    return list(
+        get_user_model().objects.select_for_update().filter(pk__in=set(user_ids)).order_by("pk")
+    )
 
 
 def apply_role(user) -> None:
-    """Give a login the role of the first mapped group it is in, if any."""
-    cfg = config()
-    if not cfg or not cfg["role_field"]:
+    """The first mapped group's role, or the role field's default in none."""
+    if not manages_roles():
         return
+    cfg = config()
     field = cfg["role_field"]
     in_groups = set(user.pocketid_scim_groups.values_list("external_id", flat=True))
-    for group_id, role in cfg["role_groups"]:
-        if group_id in in_groups:
-            if getattr(user, field) != role:
-                logger.info(
-                    "SCIM role of %s: %s -> %s", user.get_username(), getattr(user, field), role
-                )
-                setattr(user, field, role)
-                user.save(update_fields=[field])
-            return
+    role = next(
+        (role for group_id, role in cfg["role_groups"] if group_id in in_groups),
+        _default_role(field),
+    )
+    if role is None or getattr(user, field) == role:
+        return
+    logger.info("SCIM role of %s: %s -> %s", user.get_username(), getattr(user, field), role)
+    setattr(user, field, role)
+    user.save(update_fields=[field])
+
+
+def apply_all_roles() -> int:
+    """Recompute every provisioned login's role; the number changed."""
+    if not manages_roles():
+        return 0
+    field = config()["role_field"]
+    changed = 0
+    with transaction.atomic():
+        for user in _lock_users(ScimUser.objects.values_list("user_id", flat=True)):
+            before = getattr(user, field)
+            apply_role(user)
+            changed += getattr(user, field) != before
+    return changed
 
 
 @transaction.atomic
@@ -271,10 +368,12 @@ def create_group(body: dict) -> ScimGroup:
     fields = _group_fields(body)
     if ScimGroup.objects.filter(external_id=fields["external_id"]).exists():
         raise ScimError(409, "This Pocket ID group is already provisioned.", "uniqueness")
+    members = _member_ids(body, fields["display_name"])
+    users = _lock_users(members)
     group = ScimGroup.objects.create(**fields)
-    members = _member_ids(body, group.display_name)
     group.members.set(members)
-    _apply_roles(members)
+    for user in users:
+        apply_role(user)
     return group
 
 
@@ -284,17 +383,21 @@ def update_group(group: ScimGroup, body: dict) -> ScimGroup:
     if fields["external_id"] != group.external_id:
         raise ScimError(400, "externalId cannot change.", "mutability")
     group = ScimGroup.objects.select_for_update().get(pk=group.pk)
+    members = _member_ids(body, fields["display_name"])
     before = set(group.members.values_list("pk", flat=True))
+    users = _lock_users(before | set(members))
     group.display_name = fields["display_name"]
     group.save()
-    members = _member_ids(body, group.display_name)
     group.members.set(members)
-    _apply_roles(before | set(members))
+    for user in users:
+        apply_role(user)
     return group
 
 
 @transaction.atomic
 def delete_group(group: ScimGroup) -> None:
-    members = list(group.members.values_list("pk", flat=True))
+    group = ScimGroup.objects.select_for_update().get(pk=group.pk)
+    users = _lock_users(group.members.values_list("pk", flat=True))
     group.delete()
-    _apply_roles(members)
+    for user in users:
+        apply_role(user)
