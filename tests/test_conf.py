@@ -83,3 +83,86 @@ def test_allauth_settings_without_a_client_register_none():
     values = allauth_settings(None, debug=True)
     assert values["SOCIALACCOUNT_PROVIDERS"]["openid_connect"]["APPS"] == []
     assert "ACCOUNT_DEFAULT_HTTP_PROTOCOL" not in values
+
+
+# --- SCIM ---------------------------------------------------------------------------
+
+SCIM_TOKEN = "s" * 40
+
+
+def test_scim_is_off_without_a_token():
+    from pocketid.conf import scim_config
+
+    assert scim_config({}, role_field="role") is None
+
+
+def test_scim_settings_need_the_token():
+    from pocketid.conf import scim_config
+
+    with pytest.raises(ImproperlyConfigured, match="need POCKETID_SCIM_TOKEN"):
+        scim_config({"POCKETID_SCIM_HOSTS": "app-web"})
+
+
+def test_scim_refuses_a_short_token():
+    from pocketid.conf import scim_config
+
+    with pytest.raises(ImproperlyConfigured, match="at least 32"):
+        scim_config({"POCKETID_SCIM_TOKEN": "short", "POCKETID_SCIM_HOSTS": "app-web"})
+
+
+def test_scim_needs_its_internal_hosts():
+    from pocketid.conf import scim_config
+
+    with pytest.raises(ImproperlyConfigured, match="POCKETID_SCIM_HOSTS"):
+        scim_config({"POCKETID_SCIM_TOKEN": SCIM_TOKEN})
+
+
+def test_scim_role_groups_are_parsed_in_order():
+    from pocketid.conf import scim_config
+
+    cfg = scim_config(
+        {
+            "POCKETID_SCIM_TOKEN": SCIM_TOKEN,
+            "POCKETID_SCIM_HOSTS": "app-web, app-web.internal",
+            "POCKETID_SCIM_ROLE_GROUPS": "g-admin=admin, g-staff=staff",
+        },
+        role_field="role",
+    )
+    assert cfg == {
+        "token": SCIM_TOKEN,
+        "hosts": ["app-web", "app-web.internal"],
+        "role_field": "role",
+        "role_groups": [("g-admin", "admin"), ("g-staff", "staff")],
+    }
+
+
+@pytest.mark.parametrize("bad", ["g-admin", "=admin", "g-admin="])
+def test_scim_refuses_a_malformed_role_group(bad):
+    from pocketid.conf import scim_config
+
+    env = {
+        "POCKETID_SCIM_TOKEN": SCIM_TOKEN,
+        "POCKETID_SCIM_HOSTS": "app-web",
+        "POCKETID_SCIM_ROLE_GROUPS": bad,
+    }
+    with pytest.raises(ImproperlyConfigured, match="<group id>=<role>"):
+        scim_config(env, role_field="role")
+
+
+def test_scim_role_groups_need_an_app_that_takes_roles_from_them():
+    from pocketid.conf import scim_config
+
+    env = {
+        "POCKETID_SCIM_TOKEN": SCIM_TOKEN,
+        "POCKETID_SCIM_HOSTS": "app-web",
+        "POCKETID_SCIM_ROLE_GROUPS": "g=admin",
+    }
+    with pytest.raises(ImproperlyConfigured, match="keeps roles in its own admin"):
+        scim_config(env)
+
+
+def test_scim_without_role_groups_leaves_roles_alone():
+    from pocketid.conf import scim_config
+
+    env = {"POCKETID_SCIM_TOKEN": SCIM_TOKEN, "POCKETID_SCIM_HOSTS": "app-web"}
+    assert scim_config(env, role_field="role")["role_field"] is None

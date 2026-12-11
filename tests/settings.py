@@ -4,7 +4,7 @@ from pocketid import conf as pocketid
 
 SECRET_KEY = "tests-only"
 DEBUG = True
-ALLOWED_HOSTS = ["testserver"]
+ALLOWED_HOSTS = ["testserver", "app-internal"]
 USE_TZ = True
 ROOT_URLCONF = "tests.urls"
 AUTH_USER_MODEL = "testapp.User"
@@ -47,6 +47,8 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 AUTHENTICATION_BACKENDS = pocketid.AUTHENTICATION_BACKENDS
 PASSWORD_LOGIN_ENABLED = True
 globals().update(pocketid.allauth_settings(None, debug=True))
+# Off by default; tests/test_scim*.py turn it on with the scim fixture.
+POCKETID_SCIM = None
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "home"

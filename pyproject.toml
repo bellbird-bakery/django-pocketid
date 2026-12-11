@@ -1,7 +1,7 @@
 [project]
 name = "django-pocketid"
-version = "0.1.0"
-description = "Passkey sign-in for Django through Pocket ID, an OIDC passkey server, with logins linked by hand and never created by signing in."
+version = "0.2.0"
+description = "Passkey sign-in for Django through Pocket ID, with optional SCIM provisioning of logins and roles."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

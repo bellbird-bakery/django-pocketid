@@ -1,7 +1,8 @@
 # django-pocketid
 
 Passkey sign-in for Django apps through [Pocket ID](https://pocket-id.org),
-an OIDC server that signs people in with passkeys. Built on
+an OIDC server that signs people in with passkeys, and optional provisioning
+of logins and roles from Pocket ID over SCIM. Built on
 [django-allauth](https://allauth.org) in social-only mode.
 
 **Pocket ID proves who someone is; your app decides what they may do.**
@@ -26,7 +27,7 @@ an OIDC server that signs people in with passkeys. Built on
 ## Install
 
 ```bash
-uv add "django-pocketid @ https://github.com/bellbird-bakery/django-pocketid/releases/download/v0.1.0/django_pocketid-0.1.0-py3-none-any.whl"
+uv add "django-pocketid @ https://github.com/bellbird-bakery/django-pocketid/releases/download/v0.2.0/django_pocketid-0.2.0-py3-none-any.whl"
 ```
 
 ### settings.py
@@ -102,6 +103,75 @@ class AppUserAdmin(PocketIDUserAdminMixin, UserAdmin):
     list_display = (*UserAdmin.list_display, "passkey")
     list_filter = (*UserAdmin.list_filter, PasskeyListFilter)
 ```
+
+## Provisioning from Pocket ID (SCIM)
+
+Optional. Pocket ID (v3) can push its users and groups to an app over SCIM
+2.0, so people are set up once, in Pocket ID, and each app follows: a person
+added to the app's client groups gets a login (linked, so their passkey works
+at once, with no password), disabling them in Pocket ID deactivates the login,
+and moving them between groups changes their role.
+
+Pocket ID calls the app directly over an internal network (a Docker network
+or a tailnet), never the public site. The endpoint answers only on the
+hostnames in `POCKETID_SCIM_HOSTS`, refuses anything that came through a
+reverse proxy (`X-Forwarded-For`), and needs the bearer token.
+
+### settings.py
+
+```python
+POCKETID_SCIM = pocketid.scim_config(os.environ, role_field="role")  # or no role_field
+if POCKETID_SCIM:
+    ALLOWED_HOSTS += POCKETID_SCIM["hosts"]
+    SECURE_REDIRECT_EXEMPT = [r"^scim/"]  # Pocket ID calls over plain http internally
+```
+
+| Variable | |
+|---|---|
+| `POCKETID_SCIM_TOKEN` | The token set on the client's SCIM tab, 32+ characters. Blank: SCIM is off and its routes 404. |
+| `POCKETID_SCIM_HOSTS` | The internal hostnames Pocket ID calls the app on, e.g. its Docker network alias. |
+| `POCKETID_SCIM_ROLE_GROUPS` | `<group id>=<role>,...`, first match wins (list the senior role first). Only with `role_field`. |
+
+Groups are mapped by Pocket ID's group **id** (in the group's URL in Pocket
+ID's admin), never by name, so renaming a group changes nobody's role.
+Without `POCKETID_SCIM_ROLE_GROUPS` roles stay with the app's own admin and
+SCIM only creates, links, updates and deactivates logins.
+
+### urls.py
+
+```python
+path("scim/v2/", include("pocketid.scim.urls")),
+```
+
+and `migrate` (the app adds two tables).
+
+### In Pocket ID
+
+Turn on **SCIM provisioning** (Administration → Configuration → Features),
+restrict the app's client to its groups, and on the client's SCIM tab set the
+endpoint (`http://<internal host>:<port>/scim/v2`) and the token. Pocket ID
+syncs about five minutes after a change and hourly; **Sync now** is
+immediate.
+
+### What it does
+
+- **A login is found** by its Pocket ID link, else an unlinked login with the
+  same username is adopted once (logged), else one is created with no usable
+  password. A **superuser or staff login is never taken over by username**:
+  link it by hand first.
+- **Pocket ID decides** username, first and last name, email and active. It
+  never changes `is_superuser` or `is_staff`.
+- **Nothing is deleted.** Disabled or removed in Pocket ID, the login is
+  deactivated and its sessions end on their next request; the link is kept,
+  so the same person added back gets the same login.
+- **Roles** are worked out from all of a login's groups after each change. A
+  login in no mapped group keeps its role: Pocket ID may update the old group
+  before the new one during a move.
+- **The user admin** shows the link and the role of a provisioned login as
+  "Managed in Pocket ID": change them there.
+- Only what Pocket ID uses is implemented: list (no filters), get, create,
+  replace and delete for `/Users` and `/Groups`. No PATCH, bulk or schema
+  discovery.
 
 ## The Pocket ID client
 
