@@ -6,11 +6,14 @@ add_fieldsets; this is the only place a link is set.
 """
 
 from django import forms
+from django.conf import settings
 from django.contrib import admin
 
 from . import links
+from .models import ScimUser
 
 LINK_FIELDSET = ("Passkey sign-in", {"fields": ("pocketid_uid",)})
+MANAGED_HELP = "Managed in Pocket ID: change it there (disable someone there, too)."
 
 
 class PocketIDLinkForm(forms.ModelForm):
@@ -28,6 +31,26 @@ class PocketIDLinkForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["pocketid_uid"].initial = links.linked_uid(self.instance)
+        if self.instance.pk and ScimUser.objects.filter(user=self.instance).exists():
+            # Pocket ID provisions this login over SCIM and would put back
+            # any change made here on its next sync (an unticked Active
+            # included), so what it decides is locked: change it there.
+            model = self.instance.__class__
+            managed = [
+                "pocketid_uid",
+                model.USERNAME_FIELD,
+                "first_name",
+                "last_name",
+                "email",
+                "is_active",
+            ]
+            cfg = getattr(settings, "POCKETID_SCIM", None) or {}
+            if cfg.get("role_field") and cfg.get("role_groups"):
+                managed.append(cfg["role_field"])
+            for name in managed:
+                if name in self.fields:
+                    self.fields[name].disabled = True
+                    self.fields[name].help_text = MANAGED_HELP
 
     def clean_pocketid_uid(self):
         uid = self.cleaned_data["pocketid_uid"]

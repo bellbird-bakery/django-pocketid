@@ -14,5 +14,7 @@ A project wires it in with (see README.md):
   ``conf.allauth_settings(...)``;
 - ``urls.py``: ``path("accounts/", include("pocketid.urls"))``;
 - a ``pocketid/base.html`` template that extends the project's base page;
-- the user admin: ``admin.PocketIDUserAdminMixin`` and ``admin.LINK_FIELDSET``.
+- the user admin: ``admin.PocketIDUserAdminMixin`` and ``admin.LINK_FIELDSET``;
+- optionally, provisioning from Pocket ID: ``conf.scim_config(...)`` and
+  ``path("scim/v2/", include("pocketid.scim.urls"))``.
 """

@@ -76,6 +76,67 @@ def pocketid_config(
     }
 
 
+SCIM_ENV_NAMES = ("POCKETID_SCIM_TOKEN", "POCKETID_SCIM_HOSTS", "POCKETID_SCIM_ROLE_GROUPS")
+MIN_SCIM_TOKEN_LENGTH = 32
+
+
+def _csv(env: Mapping[str, str], name: str) -> list[str]:
+    return [item.strip() for item in env.get(name, "").split(",") if item.strip()]
+
+
+def scim_config(env: Mapping[str, str], *, role_field: str | None = None) -> dict[str, Any] | None:
+    """Provisioning from Pocket ID over SCIM (``pocketid.scim``), or ``None``.
+
+    - ``POCKETID_SCIM_TOKEN``: the bearer token set on the app's Pocket ID
+      client, at least 32 characters. Blank turns SCIM off: its routes 404.
+    - ``POCKETID_SCIM_HOSTS``: the internal hostnames Pocket ID calls the app
+      on (its Docker network alias, say). The endpoint answers on nothing
+      else; add them to ``ALLOWED_HOSTS``.
+    - ``POCKETID_SCIM_ROLE_GROUPS``: ``<group id>=<role>,...`` in order of
+      precedence: a login takes the role of the first listed group it is in.
+      Only for a project that passes ``role_field`` (the user model's role
+      field). A login in no mapped group gets the field's default. Without a
+      mapping, roles stay with the app's own admin.
+    """
+    token = env.get("POCKETID_SCIM_TOKEN", "").strip()
+    hosts = _csv(env, "POCKETID_SCIM_HOSTS")
+    pairs = _csv(env, "POCKETID_SCIM_ROLE_GROUPS")
+    if not token:
+        if hosts or pairs:
+            raise ImproperlyConfigured(
+                "POCKETID_SCIM_HOSTS and POCKETID_SCIM_ROLE_GROUPS need POCKETID_SCIM_TOKEN."
+            )
+        return None
+    if len(token) < MIN_SCIM_TOKEN_LENGTH:
+        raise ImproperlyConfigured(
+            f"POCKETID_SCIM_TOKEN must be at least {MIN_SCIM_TOKEN_LENGTH} characters."
+        )
+    if not hosts:
+        raise ImproperlyConfigured(
+            "Set POCKETID_SCIM_HOSTS to the internal hostnames Pocket ID calls this app on."
+        )
+    role_groups = []
+    for pair in pairs:
+        group_id, sep, role = (part.strip() for part in pair.partition("="))
+        if not sep or not group_id or not role:
+            raise ImproperlyConfigured(
+                f"POCKETID_SCIM_ROLE_GROUPS entries are <group id>=<role>, not {pair!r}."
+            )
+        role_groups.append((group_id, role))
+    if role_groups and not role_field:
+        raise ImproperlyConfigured(
+            "POCKETID_SCIM_ROLE_GROUPS is set, but this app keeps roles in its own admin."
+        )
+    return {
+        "token": token,
+        "hosts": hosts,
+        # Kept without a mapping too: adoption by username refuses a login
+        # whose role is not the field's default.
+        "role_field": role_field,
+        "role_groups": role_groups,
+    }
+
+
 def allauth_settings(config: dict[str, str] | None, *, debug: bool) -> dict[str, Any]:
     """allauth's settings, social-only, for ``globals().update()`` in settings.py.
 

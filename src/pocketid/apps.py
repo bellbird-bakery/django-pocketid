@@ -12,6 +12,7 @@ class PocketIDConfig(AppConfig):
         from allauth.account.decorators import secure_admin_login
         from django.contrib import admin
 
+        from . import checks  # noqa: F401  (registers the SCIM settings check)
         from .links import unregister_allauth_admin
 
         unregister_allauth_admin(admin.site)

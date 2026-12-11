@@ -1,7 +1,8 @@
 # django-pocketid
 
 Passkey sign-in for Django apps through [Pocket ID](https://pocket-id.org),
-an OIDC server that signs people in with passkeys. Built on
+an OIDC server that signs people in with passkeys, and optional provisioning
+of logins and roles from Pocket ID over SCIM. Built on
 [django-allauth](https://allauth.org) in social-only mode.
 
 **Pocket ID proves who someone is; your app decides what they may do.**
@@ -26,7 +27,7 @@ an OIDC server that signs people in with passkeys. Built on
 ## Install
 
 ```bash
-uv add "django-pocketid @ https://github.com/bellbird-bakery/django-pocketid/releases/download/v0.1.0/django_pocketid-0.1.0-py3-none-any.whl"
+uv add "django-pocketid @ https://github.com/bellbird-bakery/django-pocketid/releases/download/v0.2.0/django_pocketid-0.2.0-py3-none-any.whl"
 ```
 
 ### settings.py
@@ -102,6 +103,103 @@ class AppUserAdmin(PocketIDUserAdminMixin, UserAdmin):
     list_display = (*UserAdmin.list_display, "passkey")
     list_filter = (*UserAdmin.list_filter, PasskeyListFilter)
 ```
+
+## Provisioning from Pocket ID (SCIM)
+
+Optional. Pocket ID (v3) can push its users and groups to an app over SCIM
+2.0, so people are set up once, in Pocket ID, and each app follows: a person
+added to the app's client groups gets a login (linked, so their passkey works
+at once, with no password), disabling them in Pocket ID deactivates the login,
+and moving them between groups changes their role.
+
+Pocket ID calls the app directly over an internal network (a Docker network
+or a tailnet), never the public site. The bearer token is the gate; the
+endpoint also answers only on the hostnames in `POCKETID_SCIM_HOSTS` and
+refuses requests carrying `X-Forwarded-For` (which Traefik, Cloudflare and
+most proxies add), so the public site never serves it. A system check
+refuses SCIM hosts missing from `ALLOWED_HOSTS`.
+
+### settings.py
+
+```python
+POCKETID_SCIM = pocketid.scim_config(os.environ, role_field="role")  # your role field, if any
+if POCKETID_SCIM:
+    ALLOWED_HOSTS += POCKETID_SCIM["hosts"]
+    # Pocket ID calls over plain http internally; match where you mount the routes.
+    SECURE_REDIRECT_EXEMPT = [*globals().get("SECURE_REDIRECT_EXEMPT", []), r"^scim/"]
+```
+
+| Variable | |
+|---|---|
+| `POCKETID_SCIM_TOKEN` | The token set on the client's SCIM tab, 32+ characters. Blank: SCIM is off and its routes 404. |
+| `POCKETID_SCIM_HOSTS` | The internal hostnames Pocket ID calls the app on, e.g. its Docker network alias. |
+| `POCKETID_SCIM_ROLE_GROUPS` | `<group id>=<role>,...`, first match wins (list the senior role first). A login in no listed group gets the role field's default. Only with `role_field`. |
+
+Groups are mapped by Pocket ID's group **id** (in the group's URL in Pocket
+ID's admin), never by name, so renaming a group changes nobody's role.
+Without `POCKETID_SCIM_ROLE_GROUPS` roles stay with the app's own admin and
+SCIM only creates, links, updates and deactivates logins. After changing the
+mapping, run `manage.py pocketid_scim_apply_roles`: Pocket ID only resends
+what changed on its side, so existing members would otherwise keep their old
+role until their groups next change.
+
+### urls.py
+
+```python
+(path("scim/v2/", include("pocketid.scim.urls")),)
+```
+
+and `migrate` (the app adds two tables).
+
+### In Pocket ID
+
+1. Turn on **SCIM provisioning** (Administration → Configuration → Features).
+2. **Restrict the app's client to its groups first.** This is required: a
+   client with no group restriction sends **every** Pocket ID user, and each
+   becomes an active login in the app.
+3. On the client's SCIM tab set the endpoint
+   (`http://<internal host>:<port>/scim/v2`) and the token, then **Sync now**.
+   Pocket ID's log line `SCIM sync completed ... users_created=N` should match
+   the number of people in the groups, and a second **Sync now** should show
+   `users_updated=0`.
+
+Pocket ID then syncs about five minutes after a change, and hourly.
+
+On the first sync, a login already linked by hand takes its Pocket ID
+username: anything that names logins by username (scripts, a service
+account) may need updating.
+
+### What it does
+
+- **A login is found** by its Pocket ID link, else one is created with no
+  usable password. An unlinked login with the same username is adopted
+  (logged) only if it is **ordinary**: active, not staff or superuser, and
+  holding the role field's default. Anything else, such as a leaver's
+  deactivated login or an Admin, is refused until an admin links it by hand,
+  so it is never handed to someone who happens to get the same username. An
+  adopted login keeps its password until you clear passwords.
+- **Pocket ID decides** username, first and last name, email and active, and
+  a value that does not fit the app's field is refused rather than cut short.
+  It never changes `is_superuser` or `is_staff`. A login linked by hand
+  before SCIM, a superuser's included, takes its Pocket ID username on the
+  first sync and is deactivated if removed from the client's groups: keep a
+  break-glass way in that does not depend on Pocket ID.
+- **Nothing is deleted.** Disabled or removed in Pocket ID, the login is
+  deactivated and its sessions end on their next request; the link is kept,
+  so the same person added back gets the same login.
+- **Roles** are worked out from all of a login's groups after each change:
+  the first mapped group's role, or the field's default in none. During a
+  move Pocket ID may update the old group first, so someone can hold the
+  default role for a moment, which errs toward less access.
+- **The user admin** locks what Pocket ID decides on a provisioned login (its
+  link, username, names, email, Active, and the role when it comes from
+  groups): change them in Pocket ID, which would otherwise put them back on
+  its next sync. Disable someone in Pocket ID, not by unticking Active.
+- Only what Pocket ID uses is implemented: list (no filters), get, create,
+  replace and delete for `/Users` and `/Groups`. No PATCH, bulk or schema
+  discovery.
+- A user model with further required or unique fields (a unique email, say)
+  may refuse a login Pocket ID sends; that user's sync fails and is logged.
 
 ## The Pocket ID client
 
