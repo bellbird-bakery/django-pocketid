@@ -1,0 +1,14 @@
+{% comment %}
+  The page every sign-in template extends. A project overrides this file with
+  one that extends its own base page; this default stands alone.
+{% endcomment %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Sign in{% endblock %}</title>
+</head>
+<body>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

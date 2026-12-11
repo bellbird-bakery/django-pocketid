@@ -1,0 +1,28 @@
+{% extends "pocketid/base.html" %}
+{% load socialaccount %}
+{% block title %}Log in — {{ block.super }}{% endblock %}
+{% block content %}
+<article class="sign-in">
+  <h2>Log in</h2>
+  {% if pocketid_enabled %}
+    {# A POST, never a link: a GET that starts a sign-in can be triggered by another site. #}
+    <form method="post" action="{% provider_login_url 'pocketid' process='login' %}">
+      {% csrf_token %}
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      <button type="submit">Log in with a passkey</button>
+    </form>
+  {% endif %}
+  {% if password_login_enabled %}
+    {% if pocketid_enabled %}<p><small>Or with your username and password:</small></p>{% endif %}
+    <form method="post" action="{% url 'login' %}">
+      {% csrf_token %}
+      {{ form.as_p }}
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      <button type="submit"{% if pocketid_enabled %} class="secondary"{% endif %}>Log in</button>
+    </form>
+  {% endif %}
+  {% if not pocketid_enabled and not password_login_enabled %}
+    <p>Sign-in is not set up. Ask an admin.</p>
+  {% endif %}
+</article>
+{% endblock %}

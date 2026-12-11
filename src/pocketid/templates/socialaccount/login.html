@@ -1,0 +1,12 @@
+{% extends "pocketid/base.html" %}
+{% block title %}Log in — {{ block.super }}{% endblock %}
+{% block content %}
+{# Shown for a GET to the provider login: starting a sign-in takes a POST. #}
+<article class="sign-in">
+  <h2>Log in</h2>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit">Continue to {{ provider.name }}</button>
+  </form>
+</article>
+{% endblock %}

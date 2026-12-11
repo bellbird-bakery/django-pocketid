@@ -1,0 +1,9 @@
+{% extends "pocketid/base.html" %}
+{% block title %}Log in failed — {{ block.super }}{% endblock %}
+{% block content %}
+<article class="sign-in">
+  <h2>Log in failed</h2>
+  <p>Something went wrong logging you in with Pocket ID.</p>
+  <p><a href="{% url 'login' %}">Try again</a></p>
+</article>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "pocketid/base.html" %}
+{% block title %}Not set up — {{ block.super }}{% endblock %}
+{% block content %}
+<article class="sign-in">
+  <h2>Not set up</h2>
+  <p>This passkey is not linked to a login here yet. Ask an admin to link it.</p>
+  <p><a href="{% url 'login' %}">Back to log in</a></p>
+</article>
+{% endblock %}
