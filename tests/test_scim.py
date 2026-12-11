@@ -424,16 +424,38 @@ def test_without_role_mapping_groups_never_change_a_role(pocket, settings, djang
 # --- The user admin and sign-in ------------------------------------------------------
 
 
-def test_the_admin_locks_the_link_and_role_of_a_provisioned_login(pocket, superuser_client):
+@pytest.mark.parametrize(
+    "field", ["pocketid_uid", "username", "first_name", "last_name", "email", "is_active", "role"]
+)
+def test_the_admin_locks_what_pocket_id_decides(pocket, superuser_client, field):
+    """An unticked Active would come back on Pocket ID's next sync, so it is
+    locked: someone is disabled in Pocket ID."""
     uid = pocket.create_user()
-    page = superuser_client.get(f"/admin/testapp/user/{uid}/change/").content.decode()
-    assert page.count("Managed in Pocket ID.") == 2
-    assert 'name="pocketid_uid"' in page and "disabled" in page
+    form = superuser_client.get(f"/admin/testapp/user/{uid}/change/").context["adminform"].form
+    assert form.fields[field].disabled
+    assert "Managed in Pocket ID" in form.fields[field].help_text
+
+
+def test_the_admin_leaves_the_rest_of_a_provisioned_login_editable(pocket, superuser_client):
+    uid = pocket.create_user()
+    form = superuser_client.get(f"/admin/testapp/user/{uid}/change/").context["adminform"].form
+    assert not form.fields["is_staff"].disabled
+    assert not form.fields["is_superuser"].disabled
+
+
+def test_roles_stay_editable_when_they_do_not_come_from_pocket_id(
+    pocket, settings, superuser_client
+):
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "role_field": None, "role_groups": []}
+    uid = pocket.create_user()
+    form = superuser_client.get(f"/admin/testapp/user/{uid}/change/").context["adminform"].form
+    assert not form.fields["role"].disabled
 
 
 def test_the_admin_leaves_an_unprovisioned_login_editable(pocket, superuser_client, user):
-    page = superuser_client.get(f"/admin/testapp/user/{user.pk}/change/").content.decode()
-    assert "Managed in Pocket ID." not in page
+    form = superuser_client.get(f"/admin/testapp/user/{user.pk}/change/").context["adminform"].form
+    managed = ("pocketid_uid", "username", "first_name", "last_name", "email", "is_active", "role")
+    assert not any(form.fields[name].disabled for name in managed)
 
 
 def test_a_provisioned_login_signs_in_with_its_passkey(pocket, django_user_model):
@@ -443,9 +465,19 @@ def test_a_provisioned_login_signs_in_with_its_passkey(pocket, django_user_model
     assert SocialAccount.objects.get(provider=PROVIDER_ID, uid=POCKET_USER).user == login
 
 
-def test_disable_passwords_counts_provisioned_logins_as_linked(pocket, django_user_model):
-    pocket.create_user()
+def test_disable_passwords_counts_provisioned_logins_as_linked(pocket, user, admin_user):
+    from django.core.management import CommandError
+
+    # staff is adopted (it keeps its password); boss is unlinked.
+    pocket.create_user(userName="staff")
+    with pytest.raises(CommandError, match="boss"):
+        call_command("disable_passwords", "--commit")
+
+    admin_user.is_active = False
+    admin_user.save()
     call_command("disable_passwords", "--commit")
+    user.refresh_from_db()
+    assert not user.has_usable_password()
 
 
 # --- The settings check ------------------------------------------------------------

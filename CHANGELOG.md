@@ -9,8 +9,9 @@
   (`POCKETID_SCIM_HOSTS`) with a bearer token. Never deletes a login, never
   takes over a superuser or staff login by username, never changes
   `is_superuser` or `is_staff`. Adds two tables: run `migrate`.
-- The user admin shows the link and role of a provisioned login as managed in
-  Pocket ID.
+- The user admin locks what Pocket ID decides on a provisioned login (link,
+  username, names, email, Active, and the role when it comes from groups),
+  which Pocket ID would otherwise put back on its next sync.
 - A system check refuses a role mapping that names an unknown field or role.
 
 ## 0.1.0

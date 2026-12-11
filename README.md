@@ -140,18 +140,28 @@ SCIM only creates, links, updates and deactivates logins.
 ### urls.py
 
 ```python
-path("scim/v2/", include("pocketid.scim.urls")),
+(path("scim/v2/", include("pocketid.scim.urls")),)
 ```
 
 and `migrate` (the app adds two tables).
 
 ### In Pocket ID
 
-Turn on **SCIM provisioning** (Administration → Configuration → Features),
-restrict the app's client to its groups, and on the client's SCIM tab set the
-endpoint (`http://<internal host>:<port>/scim/v2`) and the token. Pocket ID
-syncs about five minutes after a change and hourly; **Sync now** is
-immediate.
+1. Turn on **SCIM provisioning** (Administration → Configuration → Features).
+2. **Restrict the app's client to its groups first.** This is required: a
+   client with no group restriction sends **every** Pocket ID user, and each
+   becomes an active login in the app.
+3. On the client's SCIM tab set the endpoint
+   (`http://<internal host>:<port>/scim/v2`) and the token, then **Sync now**.
+   Pocket ID's log line `SCIM sync completed ... users_created=N` should match
+   the number of people in the groups, and a second **Sync now** should show
+   `users_updated=0`.
+
+Pocket ID then syncs about five minutes after a change, and hourly.
+
+On the first sync, a login already linked by hand takes its Pocket ID
+username: anything that names logins by username (scripts, a service
+account) may need updating.
 
 ### What it does
 
@@ -167,8 +177,10 @@ immediate.
 - **Roles** are worked out from all of a login's groups after each change. A
   login in no mapped group keeps its role: Pocket ID may update the old group
   before the new one during a move.
-- **The user admin** shows the link and the role of a provisioned login as
-  "Managed in Pocket ID": change them there.
+- **The user admin** locks what Pocket ID decides on a provisioned login (its
+  link, username, names, email, Active, and the role when it comes from
+  groups): change them in Pocket ID, which would otherwise put them back on
+  its next sync. Disable someone in Pocket ID, not by unticking Active.
 - Only what Pocket ID uses is implemented: list (no filters), get, create,
   replace and delete for `/Users` and `/Groups`. No PATCH, bulk or schema
   discovery.
