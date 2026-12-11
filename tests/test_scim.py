@@ -361,6 +361,34 @@ def test_a_superuser_or_staff_login_is_never_taken_over_by_username(pocket, user
     assert links.linked_uid(user) == ""
 
 
+@pytest.fixture
+def no_adoption(settings, scim):
+    settings.POCKETID_SCIM = {**settings.POCKETID_SCIM, "adopt_by_username": False}
+
+
+def test_with_adoption_off_an_ordinary_login_is_never_taken_over(pocket, user, no_adoption):
+    # A customer's login, say, in an app where ordinary logins are not all staff.
+    response = pocket.post(
+        "Users", user_body(userName="STAFF", emails=[{"value": "new@example.com", "primary": True}])
+    )
+    assert response.status_code == 409
+    assert "does not adopt" in response.json()["detail"]
+    user.refresh_from_db()
+    assert (user.username, user.is_active, links.linked_uid(user)) == ("staff", True, "")
+    assert user.email != "new@example.com"
+    assert not ScimUser.objects.exists()
+
+
+def test_with_adoption_off_a_linked_login_and_a_new_one_still_provision(
+    pocket, user, django_user_model, no_adoption
+):
+    links.set_link(user, POCKET_USER)
+    assert pocket.create_user() == str(user.pk)
+    other = "2202c03b-0000-4000-8000-0000000000ff"
+    uid = pocket.create_user(externalId=other, userName="newcomer")
+    assert links.linked_uid(django_user_model.objects.get(pk=uid)) == other
+
+
 def test_superuser_and_staff_flags_are_never_changed(pocket, user):
     user.is_superuser = user.is_staff = True
     user.save()

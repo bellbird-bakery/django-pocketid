@@ -133,6 +133,7 @@ def test_scim_role_groups_are_parsed_in_order():
         "hosts": ["app-web", "app-web.internal"],
         "role_field": "role",
         "role_groups": [("g-admin", "admin"), ("g-staff", "staff")],
+        "adopt_by_username": True,
     }
 
 
@@ -167,3 +168,11 @@ def test_scim_without_role_groups_keeps_the_role_field_for_adoption_checks():
     env = {"POCKETID_SCIM_TOKEN": SCIM_TOKEN, "POCKETID_SCIM_HOSTS": "app-web"}
     cfg = scim_config(env, role_field="role")
     assert (cfg["role_field"], cfg["role_groups"]) == ("role", [])
+
+
+def test_scim_adopts_by_username_unless_the_app_turns_it_off():
+    from pocketid.conf import scim_config
+
+    env = {"POCKETID_SCIM_TOKEN": SCIM_TOKEN, "POCKETID_SCIM_HOSTS": "app-web"}
+    assert scim_config(env)["adopt_by_username"] is True
+    assert scim_config(env, adopt_by_username=False)["adopt_by_username"] is False

@@ -84,7 +84,12 @@ def _csv(env: Mapping[str, str], name: str) -> list[str]:
     return [item.strip() for item in env.get(name, "").split(",") if item.strip()]
 
 
-def scim_config(env: Mapping[str, str], *, role_field: str | None = None) -> dict[str, Any] | None:
+def scim_config(
+    env: Mapping[str, str],
+    *,
+    role_field: str | None = None,
+    adopt_by_username: bool = True,
+) -> dict[str, Any] | None:
     """Provisioning from Pocket ID over SCIM (``pocketid.scim``), or ``None``.
 
     - ``POCKETID_SCIM_TOKEN``: the bearer token set on the app's Pocket ID
@@ -97,6 +102,11 @@ def scim_config(env: Mapping[str, str], *, role_field: str | None = None) -> dic
       Only for a project that passes ``role_field`` (the user model's role
       field). A login in no mapped group gets the field's default. Without a
       mapping, roles stay with the app's own admin.
+
+    ``adopt_by_username=False`` is for an app whose ordinary logins are not
+    all staff (customers, say): an unlinked login with Pocket ID's username is
+    then never taken over, and the sync is refused (409) until an admin links
+    it by hand or the usernames differ.
     """
     token = env.get("POCKETID_SCIM_TOKEN", "").strip()
     hosts = _csv(env, "POCKETID_SCIM_HOSTS")
@@ -134,6 +144,7 @@ def scim_config(env: Mapping[str, str], *, role_field: str | None = None) -> dic
         # whose role is not the field's default.
         "role_field": role_field,
         "role_groups": role_groups,
+        "adopt_by_username": adopt_by_username,
     }
 
 

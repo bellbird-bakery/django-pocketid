@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- `scim_config(..., adopt_by_username=False)` turns off SCIM's adoption of an
+  unlinked login by username, for an app whose ordinary logins are not all
+  staff (customers, say): a sync naming an existing unlinked login is refused
+  (409) and the login is left untouched until an admin links it by hand. The
+  default is unchanged.
+
 ## 0.2.0
 
 - Provisioning from Pocket ID over SCIM 2.0 (`pocketid.scim`, off unless
