@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- One sign-in behind Cloudflare Access: a visit that came through Access skips
+  the sign-in page and goes straight to Pocket ID, once per session. Signing
+  out, a refused or abandoned sign-in, and Pocket ID being unreachable all
+  still show the page. Nothing changes for a site that is not behind Access.
+  `POCKETID_AUTO_SIGN_IN = False` turns it off.
+- The "Login switched off" page links back to the sign-in page.
+
 ## 0.3.0
 
 - `scim_config(..., adopt_by_username=False)` turns off SCIM's adoption of an
