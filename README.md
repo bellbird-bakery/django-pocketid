@@ -18,6 +18,8 @@ of logins and roles from Pocket ID over SCIM. Built on
 - One sign-in page at `/accounts/login/`: a **Log in with a passkey** button
   (a POST, never a GET) when Pocket ID is configured, and Django's username and
   password form while `PASSWORD_LOGIN_ENABLED` is on.
+- Behind Cloudflare Access the page is skipped and the sign-in starts by
+  itself: see [Behind Cloudflare Access](#behind-cloudflare-access).
 - Only the allauth views a sign-in passes through are routed: no sign-up,
   connections, password reset or change, email management or OIDC logout.
 - `/admin/login/` sends an anonymous visit to the sign-in page.
@@ -103,6 +105,28 @@ class AppUserAdmin(PocketIDUserAdminMixin, UserAdmin):
     list_display = (*UserAdmin.list_display, "passkey")
     list_filter = (*UserAdmin.list_filter, PasskeyListFilter)
 ```
+
+## Behind Cloudflare Access
+
+When Access also signs people in through Pocket ID, they would sign in twice:
+to Access, then on the app's own page. So a visit that carries Access's
+`Cf-Access-Jwt-Assertion` header goes straight to Pocket ID, which normally
+still has its session from moments before and sends the person back signed in.
+Pocket ID asks for the passkey again if that session has ended.
+
+- It happens once per session. After signing out, a refused or abandoned
+  sign-in, or a failure, the sign-in page shows as usual.
+- When Pocket ID cannot be reached the page shows, so the password form (if
+  on) still works.
+- The header is only a hint. Pocket ID still decides who signs in, and only a
+  linked identity gets in.
+- A site that bypasses Access should get no header, but Cloudflare does not
+  document that. If such a site has people with no Pocket ID identity, turn
+  this off there.
+- Someone with two logins is signed in to the one linked to Pocket ID. To use
+  the other, they sign out and use the password form.
+
+Set `POCKETID_AUTO_SIGN_IN = False` in settings.py to always show the page.
 
 ## Provisioning from Pocket ID (SCIM)
 

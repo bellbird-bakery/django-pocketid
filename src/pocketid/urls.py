@@ -11,13 +11,12 @@ same two pages, which its flows reverse.
 from allauth.account.views import account_inactive
 from allauth.socialaccount.providers.openid_connect import views as oidc
 from allauth.socialaccount.views import login_cancelled, login_error
-from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from .views import SignInView
+from .views import SignInView, SignOutView
 
 sign_in = SignInView.as_view()
-sign_out = LogoutView.as_view()
+sign_out = SignOutView.as_view()
 
 urlpatterns = [
     path("login/", sign_in, name="login"),
