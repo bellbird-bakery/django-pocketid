@@ -20,6 +20,8 @@ of logins and roles from Pocket ID over SCIM. Built on
   password form while `PASSWORD_LOGIN_ENABLED` is on.
 - Behind Cloudflare Access the page is skipped and the sign-in starts by
   itself: see [Behind Cloudflare Access](#behind-cloudflare-access).
+- Too many wrong passwords lock that username's password sign-in for a while:
+  see [Password lockout](#password-lockout).
 - Only the allauth views a sign-in passes through are routed: no sign-up,
   connections, password reset or change, email management or OIDC logout.
 - `/admin/login/` sends an anonymous visit to the sign-in page.
@@ -127,6 +129,25 @@ Pocket ID asks for the passkey again if that session has ended.
   the other, they sign out and use the password form.
 
 Set `POCKETID_AUTO_SIGN_IN = False` in settings.py to always show the page.
+
+## Password lockout
+
+After 5 wrong passwords for a username, its password sign-in is refused for 15
+minutes, even with the right password. On by default; it needs `migrate` (one
+table). To change the limits, or `None` to turn it off, in settings.py:
+
+```python
+PASSWORD_LOCKOUT = {"failures": 5, "minutes": 15}
+```
+
+- Signing in with a passkey is never affected, so locking someone's username
+  on purpose does not keep them out. It does keep them off the password form:
+  if that is your way in while Pocket ID is down, end the lock with
+  `manage.py unlock_password_login <username>`.
+- Unknown usernames lock too, so it does not show which exist.
+- The count is per username, not per address. Guesses spread over many
+  usernames are for a rate limit in front of the app: a refused attempt is a
+  429, a wrong password a 200.
 
 ## Provisioning from Pocket ID (SCIM)
 

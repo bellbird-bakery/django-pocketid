@@ -5,9 +5,11 @@ from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.providers.base import AuthProcess
 from django.conf import settings
 from django.contrib.auth.views import LoginView, LogoutView
+from django.core.exceptions import NON_FIELD_ERRORS
 from django.http import HttpResponseNotAllowed
 
 from .conf import PROVIDER_ID
+from .lockout import LOCKED, PasswordForm
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ class SignInView(LoginView):
     """
 
     template_name = "pocketid/login.html"
+    authentication_form = PasswordForm
 
     def get(self, request, *args, **kwargs):
         if self.should_auto_sign_in():
@@ -81,6 +84,12 @@ class SignInView(LoginView):
         if not settings.PASSWORD_LOGIN_ENABLED:
             return HttpResponseNotAllowed(["GET"])
         return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form):
+        response = super().form_invalid(form)
+        if form.has_error(NON_FIELD_ERRORS, LOCKED):
+            response.status_code = 429
+        return response
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
