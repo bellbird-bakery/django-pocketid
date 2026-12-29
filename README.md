@@ -145,6 +145,8 @@ PASSWORD_LOCKOUT = {"failures": 5, "minutes": 15}
   if that is your way in while Pocket ID is down, end the lock with
   `manage.py unlock_password_login <username>`.
 - Unknown usernames lock too, so it does not show which exist.
+- Usernames differing only in upper and lower case share a count, because
+  allauth's backend signs in either spelling.
 - The count is per username, not per address. Guesses spread over many
   usernames are for a rate limit in front of the app: a refused attempt is a
   429, a wrong password a 200.

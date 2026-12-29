@@ -10,6 +10,7 @@ class Command(BaseCommand):
         parser.add_argument("username")
 
     def handle(self, *args, username, **options):
+        username = lockout.as_submitted(username)
         if lockout.clear(username):
             self.stdout.write(self.style.SUCCESS(f"Cleared the wrong passwords for {username}."))
         else:

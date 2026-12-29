@@ -86,6 +86,22 @@ def test_changing_case_or_spacing_does_not_get_more_guesses(client, user):
     assert attempt(client, username=" STAFF ").status_code == 429
 
 
+def test_every_spelling_that_signs_in_shares_the_count(client, user):
+    """allauth's backend ignores case, so each spelling is a guess at one login."""
+    assert attempt(client, "pw", username="STAFF").status_code == 302
+    client.logout()
+    for spelling in ["staff", "Staff", "sTaff", "stAff", "STAFF"]:
+        attempt(client, username=spelling)
+    assert attempt(client, "pw").status_code == 429
+
+
+def test_usernames_the_backends_tell_apart_do_not_share_a_count(client, django_user_model):
+    for username in ["straße", "strasse"]:
+        django_user_model.objects.create_user(username=username, password="pw")
+    lock(client, "straße")
+    assert attempt(client, "pw", username="strasse").status_code == 302
+
+
 def test_the_username_is_not_stored(client):
     attempt(client, username="hunter2")
     assert "hunter2" not in str(PasswordAttempts.objects.values())
@@ -133,6 +149,31 @@ def test_the_command_unlocks_a_username(client, user, capsys):
     assert attempt(client, "pw").status_code == 302
     call_command("unlock_password_login", "staff")
     assert "No recent wrong passwords" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("typed", [" staff ", "ｓｔａｆｆ", " ＳＴＡＦＦ "])
+def test_the_command_reads_a_username_as_the_form_does(client, user, typed):
+    lock(client, typed)
+    call_command("unlock_password_login", typed)
+    assert attempt(client, "pw").status_code == 302
+
+
+def test_a_count_cleared_by_another_sign_in_is_not_a_lockout(monkeypatch):
+    """A success elsewhere can delete the row between creating and counting."""
+    real = PasswordAttempts.objects.bulk_create
+    calls = []
+
+    def cleared_once(*args, **kwargs):
+        result = real(*args, **kwargs)
+        calls.append(1)
+        if len(calls) == 1:
+            PasswordAttempts.objects.all().delete()
+        return result
+
+    monkeypatch.setattr(PasswordAttempts.objects, "bulk_create", cleared_once)
+    assert lockout.start_attempt("x")
+    assert len(calls) == 2
+    assert PasswordAttempts.objects.get().count == 1
 
 
 def test_attempts_are_counted_before_the_password_is_checked(client, user, monkeypatch):

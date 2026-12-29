@@ -30,8 +30,16 @@ def policy():
 
 
 def _key(username):
+    # lower() because allauth's backend signs in any name whose lower() matches
+    # (Django's wants it exact): stricter gives each spelling of one login its
+    # own guesses, looser (casefold) locks "strasse" along with "straße".
     # Hashed: people do type their password into the username field.
-    return salted_hmac("pocketid.lockout", username.casefold(), algorithm="sha256").hexdigest()
+    return salted_hmac("pocketid.lockout", username.lower(), algorithm="sha256").hexdigest()
+
+
+def as_submitted(username):
+    """A username as the sign-in form would pass it on (stripped, NFKC)."""
+    return PasswordForm.base_fields["username"].to_python(username)
 
 
 def start_attempt(username):
@@ -47,14 +55,20 @@ def start_attempt(username):
     PasswordAttempts.objects.filter(
         last_attempt_at__lte=now - timedelta(minutes=limits["minutes"])
     ).delete()
-    row, _ = PasswordAttempts.objects.get_or_create(
-        key=_key(username), defaults={"last_attempt_at": now}
-    )
-    return bool(
-        PasswordAttempts.objects.filter(pk=row.pk, count__lt=limits["failures"]).update(
-            count=F("count") + 1, last_attempt_at=now
+    attempts = PasswordAttempts.objects.filter(key=_key(username))
+    while True:
+        # Not get_or_create: it raises IntegrityError if the row it collided
+        # with is deleted before it can read it back.
+        PasswordAttempts.objects.bulk_create(
+            [PasswordAttempts(key=_key(username), last_attempt_at=now)], ignore_conflicts=True
         )
-    )
+        if attempts.filter(count__lt=limits["failures"]).update(
+            count=F("count") + 1, last_attempt_at=now
+        ):
+            return True
+        if attempts.filter(count__gte=limits["failures"]).exists():
+            return False
+        # Neither: a successful sign-in just deleted the row. Count afresh.
 
 
 def clear(username):
