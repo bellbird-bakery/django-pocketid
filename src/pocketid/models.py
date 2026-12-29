@@ -1,7 +1,8 @@
-"""What Pocket ID has provisioned through SCIM (``pocketid.scim``).
+"""What Pocket ID has provisioned through SCIM (``pocketid.scim``), and recent
+wrong passwords (``pocketid.lockout``).
 
 A login's link to its Pocket ID identity stays allauth's ``SocialAccount``;
-these rows record that Pocket ID manages the login, and the groups it puts
+the SCIM rows record that Pocket ID manages the login, and the groups it puts
 people in, which decide their role when the project maps groups to roles.
 """
 
@@ -50,3 +51,18 @@ class ScimGroup(models.Model):
 
     def __str__(self):
         return self.display_name
+
+
+class PasswordAttempts(models.Model):
+    """Recent wrong passwords for one username, real or not (``lockout``)."""
+
+    key = models.CharField(max_length=64, unique=True)  # a keyed hash of the username
+    count = models.PositiveIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        verbose_name = "password attempts"
+        verbose_name_plural = "password attempts"
+
+    def __str__(self):
+        return f"{self.count} since {self.last_attempt_at}"

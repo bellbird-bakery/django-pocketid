@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Password sign-in locks a username for 15 minutes after 5 wrong passwords
+  (answered with a 429). Real or not, every username counts the same, and a
+  passkey sign-in is never affected. `PASSWORD_LOCKOUT` changes the limits or
+  turns it off, and `manage.py unlock_password_login <username>` ends a lock
+  early. **Adds a table: run `migrate` before the new code serves a password
+  sign-in.**
+
 ## 0.4.0
 
 - One sign-in behind Cloudflare Access: a visit that came through Access skips
